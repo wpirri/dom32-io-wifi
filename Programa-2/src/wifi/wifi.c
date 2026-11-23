@@ -24,16 +24,17 @@
 #include <stdbool.h>
 
 #include "../defines.h"
-#include "uart1.h"
+#include "uart1.h"		/* dom32-io */
 #include "../log.h"
 #include "../config.h"
 #include "../misc/strfunc.h"
 #include "../sd/fsio.h"
 #include "../http.h"
-#include "../io.h"
+#include "../io.h"		/* solo dom32-io */
 
 #define __NO__DEBUG_WIFI__
 
+/* dom32-io */
 #define WIFI_RESET_SetHigh()    (LATBSET=(1<<13))
 #define WIFI_RESET_SetLow()     (LATBCLR=(1<<13))
 #define UART_INIT				UART1_Init
@@ -41,6 +42,7 @@
 #define UART_OVERFLOW           UART1_Overflow
 #define UART_ISRXREADY          UART1_IsRxReady
 #define UART_READ               UART1_Read
+/* dom32-io */
 
 volatile unsigned int g_wifi_c_timer_count;
 int g_wifi_c_mode;
@@ -86,8 +88,10 @@ void WiFiInit( void )
     g_wifi_ap_conectado = 0;
 
     // Reset
+	/* dom32-io */
     TRISBbits.TRISB13 = 0;
     ODCBbits.ODCB13 = 1;
+	/* dom32-io */
 
     UART_INIT();
 }
@@ -239,7 +243,7 @@ int WiFiSetMode(int mode)
          */
         sprintf(cmd, "AT+CWJAP=\"%s\",\"%s\",\"%s\"", 
                 g_wifi_best_ap_ssid, pass, g_wifi_best_ap_mac);
-        if(WiFiCommand(cmd, "OK", 1000) < 0) return (-1);
+        if(WiFiCommand(cmd, "OK", 2500) < 0) return (-1);
         /* IP y MAC local. Cuando conecte va a devolver la IP */
         if(WiFiCommand("AT+CIFSR", "OK", 300) < 0) return (-1);
         /* Me copio los datos del AP donde me conecté */
@@ -549,9 +553,7 @@ int WiFiCommand(const char* cmd, const char* wait, int to)
 {
     char buffer[256];
 
-#ifdef __DEBUG_WIFI__
     LogMessage("[WiFiCommand] Cmd: [%s] Wait: [%s] To: %i cent", cmd, wait, to);
-#endif
     
     WifiWriteLine(cmd);
     do
@@ -612,7 +614,7 @@ int WiFiQueryHost(const char* host, int port, const char* send_msg, char* recv_m
         LogMessage("[WiFiQueryHost]WiFi no conectado");
         return (-1);
     }
-    LED_Verde_SetHigh();
+    LED_Verde_SetHigh();		/* solo dom32-io */
     
     /* Conexión */
     sprintf(cmd, "AT+CIPSTART=0,\"%s\",\"%s\",%i",
@@ -622,7 +624,7 @@ int WiFiQueryHost(const char* host, int port, const char* send_msg, char* recv_m
         WiFiCommand("AT+CIPCLOSE=0", "OK", 50);
         if(WiFiCommand(cmd, "OK", 1000) < 0)
         {
-            LED_Verde_SetLow();
+            LED_Verde_SetLow();	/* solo dom32-io */
             LogMessage("[WiFiQueryHost] Time-Out intentando conectar con %s:%i", host, port);
             return (-1);
         }
@@ -633,14 +635,14 @@ int WiFiQueryHost(const char* host, int port, const char* send_msg, char* recv_m
     /* Espero el prompt para enviar los datos */
     if(WifiReadAt(NULL, 9999, '>', 1000) < 0)
     {
-        LED_Verde_SetLow();
+        LED_Verde_SetLow();	/* solo dom32-io */
         LogMessage("[WiFiQueryHost] Time-Out esperando enviar datos");
         WiFiCommand("AT+CIPCLOSE=0", "OK", 100);
         return (-1);
     }
     if(WiFiCommand(send_msg, "SEND OK", 1000) < 0)
     {
-        LED_Verde_SetLow();
+        LED_Verde_SetLow();	/* solo dom32-io */
         LogMessage("[WiFiQueryHost] Time-Out esperando SEND OK");
         WiFiCommand("AT+CIPCLOSE=0", "OK", 100);
         return (-1);
@@ -742,7 +744,7 @@ int WiFiQueryHost(const char* host, int port, const char* send_msg, char* recv_m
 
     if(data_len == 0)
     {
-        LED_Verde_SetLow();
+        LED_Verde_SetLow();	/* solo dom32-io */
         LogMessage("[WiFiQueryHost] Time-Out esperando +IPD de %s:%i", host, port);
         WiFiCommand("AT+CIPCLOSE=0", "OK", 10);
         return (-1);
@@ -832,9 +834,7 @@ int WiFiQueryHost(const char* host, int port, const char* send_msg, char* recv_m
     LogMessage("[WiFiQueryHost] Recibido %lu de %lu bytes de datos",
                 total_escrito, content_length);
 #endif
-
-    LED_Verde_SetLow();
-
+    LED_Verde_SetLow();	/* solo dom32-io */
     if(closed == 0)
     {
         /* Me aseguro el Close */
@@ -1239,7 +1239,7 @@ int WiFiScan( void )
         }
     }
     
-    if(g_wifi_ap_conectado)
+    if(g_wifi_ap_conectado && g_wifi_best_ap_ssid[0] && g_wifi_best_ap_mac[0])
     {
         /* Estoy conectado al de mejor señal? */
         if( strcmp(g_wifi_actual_ap_mac, g_wifi_best_ap_mac) )
@@ -1262,7 +1262,7 @@ void WiFiScanAP(const char* ssid)
 
     sprintf(cmd, "AT+CWLAP=\"%s\"", ssid);
     
-    if(WiFiCommand(cmd, "OK", 1000) < 0)
+    if(WiFiCommand(cmd, "OK", 3000) < 0)
     {
         LogMessage("[WiFiScan] Time-Out obteniendo señales de AP %s", ssid);
     }
