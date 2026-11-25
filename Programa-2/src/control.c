@@ -36,15 +36,11 @@
 #include "system.h"
 #include "rtcc.h"
 
-/* Include de dom32-io */
 #include "adc.h"
 #include "io.h"
 #include "wiegand.h"
 
-/* Include de dom32-io */
-
 #define _DEBUG_MSG
-#define KEPP_ALIVE_TIMER 150	/* dom32-io */
 
 /* **** WiFi *************************************************************** */
 typedef enum
@@ -59,15 +55,12 @@ typedef enum
 
 enum_control_wifi_stm control_wifi_stm;
 unsigned int control_wifi_stm_delay;
-
-/* dom32-io */
 char g_control_c_wiegand_card_code[17];
-/* dom32-io */
 
 /* **** Control ************************************************************ */
 bool status_sd_ok;
 bool assinc_timer_flag;
-bool start_in_ap_mode;	/* solo dom32-io */
+bool start_in_ap_mode;	/* Solo para I/O */
 unsigned int wifi_config_timer_count;
 unsigned int keep_alive_timer_count;
 unsigned int reset_timer_count;
@@ -80,7 +73,7 @@ unsigned int download_list_count;
 const char fecha_compilacion[] = __DATE__ " " __TIME__;
 const char version_compilador[] = __VERSION__;
 
-void DownloadFile(const char* filename);	/* dom32-io */
+void DownloadFile(const char* filename);
 void ControlHostKeepAlive(void);
 void ControlFileFlags( void );
 void ProcesarDownloadList( void );
@@ -103,7 +96,7 @@ void ControlInit( bool sd_ok )
     control_wifi_stm_delay = 500;
     wifi_config_timer_count = 0;
     
-    /* dom32-io */
+    /* **** I/O ************************************************************ */
     start_in_ap_mode = false;
     if(g_wifi_config.u.config.wifi_ap1[0] == 0 && g_wifi_config.u.config.wifi_ap2[0] == 0)
     {
@@ -114,7 +107,7 @@ void ControlInit( bool sd_ok )
         start_in_ap_mode = true;
     }
     g_wifi_config.u.config.start_config_mode = 1;
-    /* dom32-io */
+    /* **** I/O ************************************************************ */
 
     save_config_timer_count = 1;
 }
@@ -139,13 +132,9 @@ void ControlTimer( void )
     
     if(control_wifi_stm_delay) control_wifi_stm_delay--;
     if(wifi_config_timer_count) wifi_config_timer_count--;
+    if(WiFiConectado() && keep_alive_timer_count) keep_alive_timer_count--;
     if(control_file_flags) control_file_flags--;
-
-    if(WiFiMode() == WIFI_MODE_ST && WiFiConectado())
-    {
-        if(keep_alive_timer_count) keep_alive_timer_count--;
-        if(control_signal_level) control_signal_level--;
-    }
+    if(control_signal_level) control_signal_level--;
 }
 
 void ControlTask(void)
@@ -155,7 +144,7 @@ void ControlTask(void)
     {
         if(keep_alive_timer_count == 0)
         {
-            keep_alive_timer_count = KEPP_ALIVE_TIMER;
+            keep_alive_timer_count = 10000;
             ControlHostKeepAlive();
         }
 
@@ -171,7 +160,6 @@ void ControlTask(void)
                     if(WiFiScan() != 0)
                     {
                         /* No estoy en la mejor conexión */
-                        LogMessage("[ControlTask] Hay un AP Con menor señal");
                         control_wifi_stm = WIFI_INIT;
                     }
                 }
@@ -200,9 +188,8 @@ void ControlTask(void)
             update_firmware_timer_count--;
             if(update_firmware_timer_count == 0)
             {
-				/* dom32-io */
+
                 DownloadFile("/download/"FIRMWARE_FILENAME);
-				/* dom32-io */
             }
         }
         
@@ -222,22 +209,20 @@ void ControlTask(void)
                 }
             }
         }
-
-		/* sollo dom32-io */        
-        IOTimer();
-        if(g_wifi_config.u.config.enable_wiegand) WGND_Timer();
-        ADCTimer();
-		/* sollo dom32-io */        
         
+        IOTimer();
+        
+        if(g_wifi_config.u.config.enable_wiegand) WGND_Timer();
+        
+        ADCTimer();
     }
     
     if(filename_to_download[0])
     {
         LogMessage("[ControlTask] Download: [%s]", filename_to_download);
-		/* dom32-io */
-        DownloadFile(filename_to_download);
-		/* dom32-io */
 
+
+        DownloadFile(filename_to_download);
         filename_to_download[0] = 0;
     }
     
@@ -254,12 +239,10 @@ void ControlSystemReset(int t)
     LogMessage("[ControlSystemReset] RESET en %i segundos", reset_timer_count/100);
 }
 
-/* dom32-io */
 void DownloadFile(const char* filename)
 {
     HttpDownload(filename);
 }
-/* dom32-io */
 
 void ControlHostKeepAlive(void)
 {
@@ -279,7 +262,6 @@ void ControlHostKeepAlive(void)
             WiFiAT(), 
             WiFiSDK());
 
-	/* solo dom32-io */
 	/* Agrego el estadop de la I/O */
 	strcat(data, IOGetStatus());
     
@@ -295,7 +277,6 @@ void ControlHostKeepAlive(void)
     {
         strcat(data, "&UPDATEIO=1");
     }
-	/* solo dom32-io */
     
     /* Agrego mi estado */
     if(HttpOnLine() == 0)
@@ -309,10 +290,8 @@ void ControlHostKeepAlive(void)
 #ifdef DEBUG_MSG
         LogMessage("[ControlHostKeepAlive] HTTP Req Ok");
 #endif
-		/* solo dom32-io */
         /* Borro la tarjeta al recibir HTTP 200 para evitar bucle infinito de reintentos */
         g_control_c_wiegand_card_code[0] = 0;
-		/* solo dom32-io */
         /* Si la respuesta vino entre [""] le hago limpieza */
         if(data[0] == '[' && data[1] == '\"')
         {
@@ -335,8 +314,9 @@ void ControlHostKeepAlive(void)
                     HttpConexionOk();
                     /* Busco configuraciones, comandos, etc */
                     ProcessGeneralConfig(data);
+                    keep_alive_timer_count = g_wifi_config.u.config.report;
                     
-					/* solo dom32-io */
+                    /* **** I/O **** */
                     if(g_wifi_config.u.config.start_config_mode)
                     {
                         g_wifi_config.u.config.start_config_mode = 0;
@@ -344,7 +324,7 @@ void ControlHostKeepAlive(void)
                     }
                     /* Borro la tarjeta si había */
                     g_control_c_wiegand_card_code[0] = 0;
-					/* solo dom32-io */
+                    /* **** I/O **** */
                     
                     return;
                 }
@@ -364,6 +344,8 @@ void ControlHostKeepAlive(void)
     }
 #endif
     HttpConexionError();
+    
+    keep_alive_timer_count = (g_wifi_config.u.config.report > 500)?500:g_wifi_config.u.config.report;
 }
 
 void ProcessGeneralConfig(char* in)
@@ -488,10 +470,10 @@ void ProcessGeneralConfig(char* in)
         strcpy(filename_to_download, s);
     }
     
-	/* solo dom32-io */
+    /* **** Control de I/O ************************************************* */
     IOSetConfig(in);
     IOSetStatus(in);
-	/* solo dom32-io */
+    /* **** Control de I/O ************************************************* */
     
 }
 
@@ -579,7 +561,6 @@ void Control_WiFi_Task(void)
             if(WiFiStart() == 0)
             {
                 /* Modo inicial del dispositivo */
-				/* dom32-io */
                 if(start_in_ap_mode)
                 {
                     control_wifi_stm = WIFI_MODO_AP;
@@ -588,7 +569,6 @@ void Control_WiFi_Task(void)
                 {
                     control_wifi_stm = WIFI_MODO_ST;
                 }
-				/* dom32-io */
             }
             else
             {
@@ -607,7 +587,6 @@ void Control_WiFi_Task(void)
             }
             break;
         case WIFI_MODO_AP_OK:
-			/* solo dom32-io */
             if(wifi_config_timer_count == 0)
             {
                 control_wifi_stm = WIFI_MODO_ST;
@@ -616,7 +595,6 @@ void Control_WiFi_Task(void)
             {
                 wifi_config_timer_count = 250;
             }
-			/* solo dom32-io */
             break;
         case WIFI_MODO_ST:
             if(WiFiSetMode(WIFI_MODE_ST) == 0)
@@ -643,9 +621,7 @@ void Control_WiFi_Task(void)
     }    
 }
 
-/* dom32-io */
 void ControlNotificarTarjeta(const char* code)
 {
     strcpy(g_control_c_wiegand_card_code, code);
 }
-/* dom32-io */
