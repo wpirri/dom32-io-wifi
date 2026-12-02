@@ -556,6 +556,10 @@ void Control_WiFi_Task(void)
             }
             else
             {
+                if(WiFiInitError() > 100)
+                {
+                    SystemReset();
+                }
                 control_wifi_stm_delay = 500;
             }
             break;
@@ -607,16 +611,30 @@ void Control_WiFi_Task(void)
             break;
         case WIFI_MODO_ST_LOOP:
             control_wifi_stm_delay = KEEP_ALIVE_TIMER;
+            
             if(++g_check_signal_level_count > 10)
             {
                 g_check_signal_level_count = 0;
                 WiFiGetSignalLevel();
             }
+            
+            if(WiFiBadSignal() > 10)
+            {
+                control_wifi_stm = WIFI_ERROR;
+                break;
+            }
+
+            if(WiFiConnError() > 100)
+            {
+                control_wifi_stm = WIFI_ERROR;
+                break;
+            }
+            
             ControlHostKeepAlive();
             break;
         case WIFI_ERROR:
         default:
-            control_wifi_stm = WIFI_MODO_ST;
+            control_wifi_stm = WIFI_INIT;
             control_wifi_stm_delay = 500;
             break;
     }    

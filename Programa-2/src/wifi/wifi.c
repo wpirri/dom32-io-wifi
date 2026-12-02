@@ -58,6 +58,9 @@ int  g_wifi_select_ap_signal_level;
 char g_wifi_current_ap_ssid[33];
 char g_wifi_current_ap_mac[18];
 int  g_wifi_current_ap_signal_level;
+unsigned int g_contador_mala_senal;
+unsigned int g_contador_error_conexion;
+unsigned int g_contador_error_wifi_init;
 
 
 void WifiWrite( const char *buffer );
@@ -83,7 +86,9 @@ void WiFiInit( void )
     g_wifi_current_ap_ssid[0] = 0;
     g_wifi_current_ap_mac[0] = 0;
     g_wifi_current_ap_signal_level = 0;
-    
+    g_contador_mala_senal = 0;
+    g_contador_error_conexion = 0;
+    g_contador_error_wifi_init = 0;
     
     // Reset
     TRISBbits.TRISB13 = 0;
@@ -119,11 +124,23 @@ int WiFiStart( void )
     /* Leo y descarto lo que pueda tirar cuando levanta */
     WifiReadCount(NULL, 9999, 250);
     /* Trato de volverlo a fábrica y espero ready 10 seg */
-    if(WiFiCommand("AT+RESTORE", "ready", 1000) < 0) return (-1);
+    if(WiFiCommand("AT+RESTORE", "ready", 1000) < 0)
+    {
+        g_contador_error_wifi_init++;
+        return (-1);
+    }
     /* ECHO OFF */
-    if(WiFiCommand("ATE0", "OK", 150) < 0) return (-1);
+    if(WiFiCommand("ATE0", "OK", 150) < 0)
+    {
+        g_contador_error_wifi_init++;
+        return (-1);
+    }
     /* Version */
-    if(WiFiCommand("AT+GMR", "OK", 300) < 0) return (-1);
+    if(WiFiCommand("AT+GMR", "OK", 300) < 0)
+    {
+        g_contador_error_wifi_init++;
+        return (-1);
+    }
     /* Check soporte SSL */
     g_wifi_soporte_ssl = 1;
     if(WiFiCommand("AT+CIPSSLCCONF?", "OK", 150) < 0)
@@ -137,11 +154,23 @@ int WiFiStart( void )
         g_wifi_soporte_ssl = 1;
     }
     /* Seteo el modo AP+ST para poder tomar las MAC */
-    if(WiFiCommand("AT+CWMODE=3", "OK", 150) < 0) return (-1);
+    if(WiFiCommand("AT+CWMODE=3", "OK", 150) < 0)
+    {
+        g_contador_error_wifi_init++;
+        return (-1);
+    }
     /* Obtengo la MAC */
-    if(WiFiCommand("AT+CIFSR", "OK", 150) < 0) return (-1);
+    if(WiFiCommand("AT+CIFSR", "OK", 150) < 0)
+    {
+        g_contador_error_wifi_init++;
+        return (-1);
+    }
     /* Me quedo en Modo 0 - Puede devolver error*/
     WiFiCommand("AT+CWMODE=0", "OK", 150);
+    
+    g_contador_mala_senal = 0;
+    g_contador_error_conexion = 0;
+    g_contador_error_wifi_init = 0;
 
     return 0;
 }
@@ -498,6 +527,15 @@ int WiFiCheckUnsolMsg(char* msg)
         if(str_section(msg, ',', 3, str_tmp))
         {
             g_wifi_signal_level = atoi(str_tmp);
+            /* Cuento las veces con mala señal */
+            if( g_wifi_signal_level < (-75) )
+            {
+                g_contador_mala_senal++;
+            }
+            else
+            {
+                g_contador_mala_senal = 0;
+            }
         }
     }
     else if( !memcmp(msg, "+CWLAP:", 7))
@@ -639,11 +677,16 @@ int WiFiQueryHost(const char* host, int port, const char* send_msg, char* recv_m
         WiFiCommand("AT+CIPCLOSE=0", "OK", 50);
         if(WiFiCommand(cmd, "OK", 1000) < 0)
         {
+            WiFiCommand("AT+CIPCLOSE=0", "OK", 50);
+            
             LED_Verde_SetLow();
+            
             LogMessage("[WiFiQueryHost] Time-Out intentando conectar con %s:%i", host, port);
+            g_contador_error_conexion++;
             return (-1);
         }
     }
+    g_contador_error_conexion = 0;
     /* Send */
     sprintf(cmd, "AT+CIPSEND=0,%d", strlen(send_msg));
     WifiWriteLine(cmd);
@@ -1279,10 +1322,24 @@ void WiFiGetSignalLevel()
 {
     g_wifi_signal_level = 0;
     WiFiCommand("AT+CWJAP?", "OK", 150);
-    
 }
 
 int WiFiSignalLevel()
 {
     return g_wifi_signal_level;
+}
+
+unsigned int WiFiBadSignal()
+{
+    return g_contador_mala_senal;
+}
+
+unsigned int WiFiConnError()
+{
+    return g_contador_error_conexion;
+}
+
+unsigned int WiFiInitError()
+{
+    return g_contador_error_wifi_init;
 }

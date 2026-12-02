@@ -54,4 +54,8 @@ int WiFiScan();
 void WiFiGetSignalLevel();
 int WiFiSignalLevel();
 
+unsigned int WiFiBadSignal();
+unsigned int WiFiConnError();
+unsigned int WiFiInitError();
+
 #endif /* _WIFI_H_ */
