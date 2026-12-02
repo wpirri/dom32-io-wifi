@@ -30,7 +30,7 @@
 #include "../misc/strfunc.h"
 #include "../sd/fsio.h"
 #include "../http.h"
-#include "../io.h"
+#include "../io.h" /* Solo para I/O */
 
 #define __NO__DEBUG_WIFI__
 
@@ -45,15 +45,20 @@
 volatile unsigned int g_wifi_c_timer_count;
 int g_wifi_c_mode;
 int g_wifi_c_go_mode;
-int g_wifi_c_ap_conectado;
-int g_wifi_c_go_ap_conectado;
 int g_wifi_c_sta_conectado;
 char g_wifi_c_hw_mac[13];
-char g_wifi_c_ap_mac[18];
 unsigned char g_wifi_soporte_ssl;
 char g_at_version[256];
 char g_sdk[256];
 int g_wifi_signal_level;
+
+char g_wifi_select_ap_ssid[33];
+char g_wifi_select_ap_mac[18];
+int  g_wifi_select_ap_signal_level;
+char g_wifi_current_ap_ssid[33];
+char g_wifi_current_ap_mac[18];
+int  g_wifi_current_ap_signal_level;
+
 
 void WifiWrite( const char *buffer );
 void WifiWriteLine( const char *line );
@@ -67,15 +72,19 @@ void WiFiReadUnsolIPD(const char* msg);
 /* ************************************************************************* */
 void WiFiInit( void )
 {
-    g_wifi_c_ap_conectado = 0;
-    g_wifi_c_go_ap_conectado = 0;
     g_wifi_c_mode = 0;
     g_wifi_c_go_mode = 0;
     g_wifi_c_sta_conectado = 0;
     g_wifi_soporte_ssl = 0;
     g_wifi_signal_level = 0;
-    g_wifi_c_ap_mac[0] = 0;
-
+    g_wifi_select_ap_ssid[0] = 0;
+    g_wifi_select_ap_mac[0] = 0;
+    g_wifi_select_ap_signal_level = 0;
+    g_wifi_current_ap_ssid[0] = 0;
+    g_wifi_current_ap_mac[0] = 0;
+    g_wifi_current_ap_signal_level = 0;
+    
+    
     // Reset
     TRISBbits.TRISB13 = 0;
     ODCBbits.ODCB13 = 1;
@@ -98,7 +107,10 @@ void WiFiTask( void )
 int WiFiStart( void )
 {
     LogMessage("[WIFI] Start");
-    g_wifi_c_ap_conectado = 0;
+    
+    g_wifi_current_ap_signal_level = 0; 
+    g_wifi_current_ap_ssid[0] = 0;
+    g_wifi_current_ap_mac[0] = 0;
     g_wifi_c_mode = 0;
     /* Reseteo el módulo. Bajo y subo el pin de reset */
     WIFI_RESET_SetLow();
@@ -141,7 +153,8 @@ int WiFiMode( void )
 
 int WiFiConectado( void )
 {
-    return g_wifi_c_ap_conectado;
+    if(g_wifi_current_ap_ssid[0]) return 1;
+    else return 0;
 }
 
 int WiFiStaConectado( void )
@@ -149,19 +162,17 @@ int WiFiStaConectado( void )
     return g_wifi_c_sta_conectado;
 }
 
-void WiFiSwitchRouter( void )
-{
-    if(g_wifi_c_go_ap_conectado == 1) g_wifi_c_go_ap_conectado = 2;
-    else                              g_wifi_c_go_ap_conectado = 1;
-}
-
 int WiFiSetMode(int mode)
 {
     char cmd[128];
+    
+    char wifi_pass[33];
 
     if(mode != WIFI_MODE_AP && mode != WIFI_MODE_ST ) return (-1);
 
-    g_wifi_c_ap_conectado = 0;
+    g_wifi_current_ap_signal_level = 0; 
+    g_wifi_current_ap_ssid[0] = 0;
+    g_wifi_current_ap_mac[0] = 0;
     g_wifi_c_mode = 0;
     
     if(mode == WIFI_MODE_AP)
@@ -187,7 +198,10 @@ int WiFiSetMode(int mode)
     if(mode == WIFI_MODE_AP)
     {
         sprintf(cmd, "AT+CWSAP=\"WiFi-%s-%s\",\"\",1,0,4,0", WIFI_HW_Name, &g_wifi_c_hw_mac[6]);
-        if(WiFiCommand(cmd, "OK", 150) < 0) return (-1);
+        if(WiFiCommand(cmd, "OK", 150) < 0)
+        {
+            if(WiFiCommand(cmd, "OK", 150) < 0) return (-1);
+        }
         /* Max conexiones */
         if(WiFiCommand("AT+CIPSERVERMAXCONN=1", "OK", 150) < 0) return (-1);
         /* LISTEN en port 80 */
@@ -199,60 +213,58 @@ int WiFiSetMode(int mode)
     {
         /* Reconexión automática */
         if(WiFiCommand("AT+CWAUTOCONN=1", "OK", 150) < 0) return (-1);
-        /* Me conecto con el AP */
-        if(g_wifi_c_go_ap_conectado == 0) g_wifi_c_go_ap_conectado = 1;
-        /* Si no hay AP Definido no puedo seguir */
-        if(g_wifi_config.u.config.wifi_ap1[0] == 0 && g_wifi_config.u.config.wifi_ap2[0] == 0)
+        /* Busco el mejor AP */
+        if(WiFiScan() == 0)
         {
-            LogMessage("[WIFI] No hay AP definido");
-            return (-1);
+            /* Copio la clave del AP que corresponda */
+            if( !strcmp(g_wifi_config.u.config.wifi_ap1, g_wifi_select_ap_ssid))
+            {
+                strcpy(wifi_pass, g_wifi_config.u.config.wifi_ap1_pass);
+            }
+            else
+            {
+                strcpy(wifi_pass, g_wifi_config.u.config.wifi_ap2_pass);
+            }
         }
-        /* Si el seleccionado no está configurado me paso al otro */
-        if(g_wifi_c_go_ap_conectado == 1 && g_wifi_config.u.config.wifi_ap1[0] == 0)
+        else
         {
-            g_wifi_c_go_ap_conectado = 2;
+            /* Elijo el primero o el segundo */
+            if(g_wifi_config.u.config.wifi_ap1[0])
+            {
+                g_wifi_select_ap_signal_level = 0; 
+                strcpy(g_wifi_select_ap_ssid, g_wifi_config.u.config.wifi_ap1);
+                g_wifi_select_ap_mac[0] = 0;
+                strcpy(wifi_pass, g_wifi_config.u.config.wifi_ap1_pass);
+            }
+            else
+            {
+                g_wifi_select_ap_signal_level = 0; 
+                strcpy(g_wifi_select_ap_ssid, g_wifi_config.u.config.wifi_ap1);
+                g_wifi_select_ap_mac[0] = 0;
+                strcpy(wifi_pass, g_wifi_config.u.config.wifi_ap2_pass);
+            }
         }
-        else if(g_wifi_c_go_ap_conectado == 2 && g_wifi_config.u.config.wifi_ap2[0] == 0)
-        {
-            g_wifi_c_go_ap_conectado = 1;
-        }
-        
-        WiFiScan(g_wifi_c_go_ap_conectado);
         
         /*
          *    AT+CWJAP=<ssid>,<pwd>[,<bssid>]
          */
-        if(g_wifi_c_go_ap_conectado == 1)
-        {
-            /* Uso el AP1 */
-            LogMessage("[WifiTaskSTMode] Conectando con AP1 %s (%s).",
-                    g_wifi_config.u.config.wifi_ap1,
-                    g_wifi_config.u.config.wifi_ap1_pass);
-            sprintf(cmd, "AT+CWJAP=\"%s\",\"%s\"",
-                g_wifi_config.u.config.wifi_ap1,
-                g_wifi_config.u.config.wifi_ap1_pass);
-        }
-        else
-        {
-            /* Uso el AP2 */
-            LogMessage("[WifiTaskSTMode] Conectando con AP2 %s (%s).",
-                    g_wifi_config.u.config.wifi_ap2,
-                    g_wifi_config.u.config.wifi_ap2_pass);
-            sprintf(cmd, "AT+CWJAP=\"%s\",\"%s\"",
-                g_wifi_config.u.config.wifi_ap2,
-                g_wifi_config.u.config.wifi_ap2_pass);
-        }
+        /* Armo la conexion */
+        LogMessage("[WifiTaskSTMode] Conectando con AP1 %s - %s - %s.",
+                g_wifi_select_ap_ssid, g_wifi_select_ap_mac, wifi_pass);
+        sprintf(cmd, "AT+CWJAP=\"%s\",\"%s\"",
+            g_wifi_select_ap_ssid, wifi_pass);
         /* Si tengo una MAC preferida la agrego */
-        if(g_wifi_c_ap_mac[0] != 0)
+        if(g_wifi_select_ap_mac[0] != 0)
         {
             strcat(cmd, ",\"");
-            strcat(cmd, g_wifi_c_ap_mac);
+            strcat(cmd, g_wifi_select_ap_mac);
             strcat(cmd, "\"");
         }
         /* */
         if(WiFiCommand(cmd, "OK", 1000) < 0) return (-1);
         /* IP y MAC cuando conecte va a devolver la IP */
         if(WiFiCommand("AT+CIFSR", "OK", 300) < 0) return (-1);
+       
     }
     g_wifi_c_mode = mode;
     return 0;
@@ -417,12 +429,16 @@ int WiFiCheckUnsolMsg(char* msg)
     else if( !memcmp(msg, "WIFI GOT IP", 11))
     {
         /* IP obtenida del Router */
-        g_wifi_c_ap_conectado = g_wifi_c_go_ap_conectado;
+        g_wifi_current_ap_signal_level = g_wifi_select_ap_signal_level; 
+        strcpy(g_wifi_current_ap_ssid, g_wifi_select_ap_ssid);
+        strcpy(g_wifi_current_ap_mac, g_wifi_select_ap_mac);
     }
     else if( !memcmp(msg, "WIFI DISCONNECTED", 17))
     {
         /* Desconectado del Router */
-        g_wifi_c_ap_conectado = 0;
+        g_wifi_current_ap_signal_level = 0; 
+        g_wifi_current_ap_ssid[0] = 0;
+        g_wifi_current_ap_mac[0] = 0;
     }
     else if( !memcmp(msg, "+STA_CONNECTED", 8))
     {
@@ -494,9 +510,26 @@ int WiFiCheckUnsolMsg(char* msg)
         /* El primero que llega */
         if(str_section(msg, ',', 2, str_tmp))
         {
-            if(g_wifi_signal_level == 0 || atoi(str_tmp) > g_wifi_signal_level )
+            if(g_wifi_select_ap_signal_level == 0 || atoi(str_tmp) > g_wifi_select_ap_signal_level )
             {
-                g_wifi_signal_level = atoi(str_tmp);
+                g_wifi_select_ap_signal_level = atoi(str_tmp);
+                /* Copio el SSID sin las comillas */
+                if(str_section(msg, ',', 1, str_tmp))
+                {
+                    i = 0;
+                    j = 0;
+
+                    while(str_tmp[i])
+                    {
+                        if(str_tmp[i] != '\"')
+                        {
+                            g_wifi_select_ap_ssid[j] = str_tmp[i];
+                            j++;
+                        }
+                        i++;
+                    }
+                    g_wifi_select_ap_ssid[j] = 0;
+                }                
                 /* Copio la MAC sin las comillas */
                 if(str_section(msg, ',', 3, str_tmp))
                 {
@@ -507,12 +540,12 @@ int WiFiCheckUnsolMsg(char* msg)
                     {
                         if(str_tmp[i] != '\"')
                         {
-                            g_wifi_c_ap_mac[j] = str_tmp[i];
+                            g_wifi_select_ap_mac[j] = str_tmp[i];
                             j++;
                         }
                         i++;
                     }
-                    g_wifi_c_ap_mac[j] = 0;
+                    g_wifi_select_ap_mac[j] = 0;
                 }                
             }
         }
@@ -535,9 +568,7 @@ int WiFiCommand(const char* cmd, const char* wait, int to)
 {
     char buffer[256];
 
-#ifdef __DEBUG_WIFI__
     LogMessage("[WiFiCommand] Cmd: [%s] Wait: [%s] To: %i cent", cmd, wait, to);
-#endif
     
     WifiWriteLine(cmd);
     do
@@ -599,8 +630,6 @@ int WiFiQueryHost(const char* host, int port, const char* send_msg, char* recv_m
         return (-1);
     }
     LED_Verde_SetHigh();
-    
-    WiFiGetSignalLevel();
     
     /* Conexión */
     sprintf(cmd, "AT+CIPSTART=0,\"%s\",\"%s\",%i",
@@ -1206,36 +1235,49 @@ void WiFiReadUnsolIPD(const char* msg)
     WiFiCommand("AT+CIPCLOSE=0", "OK", 100);
 }
 
-void WiFiScan(int ap)
+int WiFiScan( void)
 {
     char cmd[128];
 
-    if(ap == 1)
-    {
-        sprintf(cmd, "AT+CWLAP=\"%s\"", g_wifi_config.u.config.wifi_ap1);
-    }
-    else if(ap == 2)
-    {
-        sprintf(cmd, "AT+CWLAP=\"%s\"", g_wifi_config.u.config.wifi_ap2);
-    }
-    else
-    {
-        strcpy(cmd, "AT+CWLAP");
-    }
+    g_wifi_select_ap_ssid[0] = 0;
+    g_wifi_select_ap_mac[0] = 0;
+    g_wifi_select_ap_signal_level = 0;
     
-    if(WiFiCommand(cmd, "OK", 500) < 0)
+    if(g_wifi_config.u.config.wifi_ap1[0] == 0 && g_wifi_config.u.config.wifi_ap2[0] == 0)
     {
-        g_wifi_c_ap_mac[0] = 0;
-    }
-    else if(ap != 0)
-    {
-        LogMessage("[WiFiScan] Mejor señal: [%s]", g_wifi_c_ap_mac);
+        LogMessage("[WiFiScan] No hay AP definido");
+        return (-1);
     }
 
+    if(g_wifi_config.u.config.wifi_ap1[0])
+    {
+        sprintf(cmd, "AT+CWLAP=\"%s\"", g_wifi_config.u.config.wifi_ap1);
+        if(WiFiCommand(cmd, "OK", 500) < 0)
+        {
+            return (-1);
+        }
+    }
+    
+    if(g_wifi_config.u.config.wifi_ap2[0])
+    {
+        sprintf(cmd, "AT+CWLAP=\"%s\"", g_wifi_config.u.config.wifi_ap2);
+        if(WiFiCommand(cmd, "OK", 500) < 0)
+        {
+            return (-1);
+        }
+    }
+    
+    LogMessage("[WiFiScan] Mejor señal: Lvl: %i Ssid: %s Mac: %s", 
+            g_wifi_select_ap_signal_level, 
+            g_wifi_select_ap_ssid, 
+            g_wifi_select_ap_mac);
+
+    return 0;
 }
 
 void WiFiGetSignalLevel()
 {
+    g_wifi_signal_level = 0;
     WiFiCommand("AT+CWJAP?", "OK", 150);
     
 }
